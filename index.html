@@ -260,6 +260,7 @@ input.shake{animation:shake .4s}
     <div class="chip"><span class="k">剩余</span><span class="v" id="hudLeft">47</span></div>
     <div class="chip"><span class="k">用时</span><span class="v" id="hudTime">00:00</span></div>
     <button id="btnPause" class="icon-btn" title="暂停 / 继续">⏸</button>
+    <button id="btnMusic" class="icon-btn" title="音乐 开/关">🎵</button>
   </header>
 
   <div id="progressWrap"><div id="progressBar"></div><span id="progressText">0 / 47</span></div>
@@ -405,17 +406,79 @@ function tone(freq,dur,type,vol,delay,slideTo){
     o.start(t); o.stop(t+dur+0.06);
   }catch(e){}
 }
+/* 白噪声爆破音（鼓/爆炸/闪光用） */
+function noise(dur,vol,delay,hp){
+  const ctx=audio(); if(!ctx) return;
+  try{
+    const t=ctx.currentTime+(delay||0);
+    const len=Math.max(1,(dur*ctx.sampleRate)|0);
+    const buf=ctx.createBuffer(1,len,ctx.sampleRate);
+    const d=buf.getChannelData(0);
+    for(let i=0;i<len;i++) d[i]=Math.random()*2-1;
+    const src=ctx.createBufferSource(); src.buffer=buf;
+    const g=ctx.createGain();
+    g.gain.setValueAtTime(vol,t);
+    g.gain.exponentialRampToValueAtTime(0.0001,t+dur);
+    let node=src;
+    if(hp){ const f=ctx.createBiquadFilter(); f.type='highpass'; f.frequency.value=hp; src.connect(f); node=f; }
+    node.connect(g); g.connect(ctx.destination);
+    src.start(t); src.stop(t+dur+0.02);
+  }catch(e){}
+}
 const sfx={
-  click(){ tone(880,0.06,'sine',0.07); },
-  eat(){ tone(620,0.09,'square',0.11); tone(930,0.13,'square',0.11,0.07); },
-  die(){ tone(300,0.5,'sawtooth',0.16,0,70); },
-  win(){
-    [523,659,784,1047].forEach((f,i)=>tone(f,0.22,'triangle',0.16,i*0.16));
-    tone(1319,0.55,'triangle',0.14,0.68);
-    tone(1047,0.55,'sine',0.10,0.68);
-    tone(1568,0.7,'sine',0.08,0.85);
+  click(){ tone(880,0.06,'sine',0.07); tone(1420,0.05,'sine',0.05,0.02); },
+  eat(){ /* 加重版：上行啁啾 + 三角波闪光 +  sparkle 噪声 */
+    tone(520,0.07,'square',0.20,0,980);
+    tone(980,0.10,'square',0.20,0.06);
+    tone(1567,0.14,'triangle',0.16,0.12);
+    noise(0.18,0.05,0.02,6500);
+  },
+  die(){ /* 加重版：低音轰鸣下滑 + 噪声爆炸 */
+    tone(320,0.55,'sawtooth',0.22,0,55);
+    tone(120,0.5,'sine',0.25,0,40);
+    noise(0.4,0.16,0,900);
+  },
+  win(){ /* 通关号角：方正主旋律 + 大调和弦 + 闪光 */
+    [523,659,784,1047].forEach((f,i)=>tone(f,0.16,'square',0.14,i*0.13));
+    tone(1047,0.5,'square',0.16,0.55);
+    tone(1319,0.5,'triangle',0.14,0.55);
+    tone(1568,0.7,'triangle',0.12,0.75);
+    tone(2093,0.6,'sine',0.08,0.75);
+    noise(0.5,0.06,0.55,5000);
   }
 };
+
+/* ---------- BGM（WebAudio 实时合成的动感芯片音乐，无外部文件） ---------- */
+const mtof=m=>440*Math.pow(2,(m-69)/12);
+let musicOn=localStorage.getItem('class13_snake_music_v1')!=='0';
+let mTimer=null,mStep=0,mNext=0;
+const BPM=142, STEP=60/BPM/4; // 16 分音符
+const CHORDS=[[45,[57,60,64]],[41,[53,57,60]],[48,[55,60,64]],[43,[55,59,62]]]; // Am-F-C-G：低音+和弦
+const ARP=[0,1,2,1];
+function playStep(st,t){
+  const ctx=actx, d=t-ctx.currentTime; if(d<0) return;
+  const ch=CHORDS[(st>>4)&3], s=st&15;
+  if(s%4===0) tone(150,0.12,'sine',0.5,d,45);                       // 四踩底鼓
+  if(s===4||s===12) noise(0.12,0.12,d,1800);                        // 军鼓
+  if(s%4===2) noise(0.05,0.07,d,7000);                              // 反拍踩镲
+  if(s%2===0) tone(mtof(ch[0]+(s===14?12:0)),0.14,'square',0.11,d); // 驱动八分低音
+  tone(mtof(ch[ARP[s%4]]+(s<8?12:24)),0.10,'triangle',0.07,d);      // 16 分琶音主旋律
+}
+function schedMusic(){
+  const ctx=actx; if(!ctx) return;
+  while(mNext<ctx.currentTime+0.3){ playStep(mStep,mNext); mStep=(mStep+1)%64; mNext+=STEP; }
+}
+function startMusic(){
+  const ctx=audio(); if(!ctx||mTimer||!musicOn) return;
+  mNext=ctx.currentTime+0.06; mStep=0;
+  mTimer=setInterval(schedMusic,80);
+}
+function stopMusic(){ if(mTimer){ clearInterval(mTimer); mTimer=null; } }
+function setMusic(on){
+  musicOn=on; localStorage.setItem('class13_snake_music_v1',on?'1':'0');
+  const b=$('btnMusic'); if(b) b.textContent=on?'🎵':'🔇';
+  if(on) startMusic(); else stopMusic();
+}
 
 /* ---------- 星空背景 ---------- */
 const bgC=$('bgCanvas'), bgX=bgC.getContext('2d');
@@ -1020,6 +1083,12 @@ $('btnClear').addEventListener('click',()=>{
 });
 $('btnPause').addEventListener('click',togglePause);
 $('btnPause2').addEventListener('click',togglePause);
+$('btnMusic').addEventListener('click',()=>{ sfx.click(); setMusic(!musicOn); });
+if(!musicOn) $('btnMusic').textContent='🔇';
+// 首次触摸/点击/按键时启动 BGM（浏览器要求用户手势后才能出声）
+const kick=()=>{ if(musicOn) startMusic(); };
+document.addEventListener('pointerdown',kick);
+document.addEventListener('keydown',kick);
 $('btnResume').addEventListener('click',togglePause);
 $('btnRestart1').addEventListener('click',()=>{ sfx.click(); startGame(G.player); });
 $('btnRestart2').addEventListener('click',()=>{ sfx.click(); startGame(G.player); });
